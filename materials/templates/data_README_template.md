@@ -19,6 +19,9 @@ Files in `data/raw/` are kept exactly as received and are read-only. All changes
 | siteB_codebook.txt | | | |
 | siteC_durban_metadata.tsv | | | |
 | sequencing_run_sheet.csv | | | |
+| alpha_diversity.tsv | [e.g. bioinformatician, QIIME 2 export] | | [Alpha diversity per sequencing library] |
+| pcoa_braycurtis.tsv | | | [PCoA coordinates, Bray-Curtis] |
+| pcoa_braycurtis_variance.tsv | | | [Proportion of variation explained per axis] |
 
 ## Processed data (`data/processed/`)
 

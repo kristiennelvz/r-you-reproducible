@@ -1,5 +1,5 @@
 ---
-title: "Harmonising sample metadata across three sites"
+title: "From messy metadata to diversity results"
 author: "[Your name]"
 date: today
 format:
@@ -12,9 +12,9 @@ execute:
 
 ## About this document
 
-This document records every step from the raw metadata files in `data/raw/` to one harmonised metadata table in `data/processed/`. Nothing is edited by hand: to change a result, change the code and render again.
+This document records every step from the raw metadata files in `data/raw/` to one harmonised metadata table in `data/processed/`, and then links that table to the diversity results from the sequencing analysis. Nothing is edited by hand: to change a result, change the code and render again.
 
-The data are synthetic and were created for this workshop. They mimic gut microbiome studies at three South African sites (Cape Town, Johannesburg and Durban).
+The data are synthetic and were created for this workshop. They mimic a gut microbiome study at three South African sites (Cape Town, Johannesburg and Durban), with 16S rRNA gene sequencing results summarised as alpha diversity metrics and a Bray-Curtis ordination (PCoA).
 
 Chunks marked `TODO` are for you to complete. Every chunk already runs, so you can render the document at any point and watch the results improve as you fill in the gaps.
 
@@ -30,6 +30,7 @@ library(tidyr)
 library(stringr)    # text cleaning
 library(lubridate)  # dates
 library(janitor)    # clean_names(), convert_to_date()
+library(ggplot2)    # plots
 
 # Every way the sites wrote "missing"
 na_codes <- c("", "NA", "N/A", "-", "missing", "999", "unknown")
@@ -130,7 +131,9 @@ site_b <- site_b_raw |>
   )
 ```
 
-## 4. Site C (Durban): your turn
+## 4. Site C (Durban): done for you
+
+This site is cleaned for you, so there is time for the microbiome sections below. Read through it and compare it with what you did for Site B: ages were recorded in **months**, so they are converted to completed years, and the date-time is reduced to a date.
 
 ```{r}
 #| label: clean-site-c
@@ -139,14 +142,17 @@ site_c <- site_c_raw |>
   mutate(across(everything(), str_trim)) |>
   mutate(across(everything(), ~ if_else(.x %in% na_codes, NA_character_, .x))) |>
   mutate(
-    samp_name            = sample_name,       # TODO: make it look like DBN001
+    samp_name            = str_to_upper(sample_name),
     host_subject_id      = host_id,
     site                 = "Durban",
     geo_loc_name         = "South Africa:KwaZulu-Natal",
-    host_age             = NA_real_,          # TODO: age is in months
-    host_sex             = NA_character_,     # TODO
+    host_age             = floor(as.numeric(age) / 12),       # months to completed years
+    host_sex             = case_when(
+      str_to_lower(host_sex) %in% c("f", "female") ~ "female",
+      str_to_lower(host_sex) %in% c("m", "male")   ~ "male"
+    ),
     host_body_mass_index = parse_number(body_mass_index),
-    collection_date      = as.Date(NA),       # TODO: date and time; keep the date only
+    collection_date      = as_date(ymd_hm(collection_datetime)),
     samp_store_temp      = parse_number(storage),
     notes                = comments
   )
@@ -205,13 +211,13 @@ harmonised |> filter(samp_store_temp > -70 | !is.na(notes)) |> select(samp_name,
 
 ## 7. Merge with the sequencing run sheet
 
-The sequencing facility used its own library names (e.g. `CT001_S12`), and the run includes negative controls and a mock community.
+The sequencing facility used its own library names (e.g. `CT001_S12`), and the run includes negative controls and a mock community. This step is done for you: read it, because the diversity results below use the same library names.
 
 ```{r}
 #| label: merge-sequencing
 seq_runs <- read_csv(here("data", "raw", "sequencing_run_sheet.csv"), show_col_types = FALSE) |>
   mutate(
-    samp_name   = Library_ID,   # TODO: remove the "_S12" part (hint: str_remove())
+    samp_name   = str_remove(Library_ID, "_S[0-9]+$"),   # "CT001_S12" -> "CT001"
     sample_type = if_else(str_detect(samp_name, "^(NEG|NTC|MOCK)"), "control", "sample")
   )
 
@@ -233,11 +239,158 @@ write_csv(harmonised, here("data", "processed", "metadata_harmonised.csv"), na =
 write_csv(samples_sequenced, here("data", "processed", "metadata_with_sequencing.csv"), na = "not provided")
 ```
 
-## 9. Methods (writing exercise)
+## 9. Bring in the diversity results
+
+The sequencing analysis (for example QIIME 2) gives you results in a different shape from your metadata:
+
+- they are keyed by **sequencing library ID** (`CT001_S23`), not by sample name (`CT001`);
+- they include the **controls** (extraction blanks, PCR blank and mock community);
+- they are in **wide format**: one row per library and one column per diversity metric.
+
+None of this is wrong, but every one of these points can silently drop, duplicate or mislabel samples when you join the tables.
+
+```{r}
+#| label: alpha-read
+alpha_raw <- read_tsv(here("data", "raw", "alpha_diversity.tsv"), show_col_types = FALSE)
+glimpse(alpha_raw)
+```
+
+```{r}
+#| label: alpha-join
+alpha <- alpha_raw |>
+  rename(Library_ID = `sample-id`) |>
+  left_join(select(seq_runs, Library_ID, samp_name, sample_type), by = "Library_ID") |>
+  # TODO: keep only real samples. Look at the rows with no site below: what are they?
+  left_join(harmonised, by = "samp_name")
+
+nrow(alpha)
+alpha |> filter(is.na(site)) |> select(Library_ID, sample_type, shannon_entropy)
+
+# Which samples have metadata but no diversity results, and why?
+anti_join(harmonised, alpha, by = "samp_name") |> select(samp_name, site, notes)
+```
+
+## 10. Wide vs long format
+
+Wide format (one column per metric) is fine for a summary table, or a plot of one metric. But to **facet** several metrics side by side, summarise them, or test each of them, ggplot2 and dplyr need **long format**: one row per sample *per metric*, with a column naming the metric and a column holding the value.
+
+::: {.callout-tip}
+## Common problems when plotting diversity
+- Metrics on very different scales (observed features in the hundreds, evenness below 1) squash each other on a shared axis: use `scales = "free_y"`.
+- Groups appear in alphabetical order unless you set the factor levels.
+- Column names such as `shannon_entropy` end up as facet titles: relabel them once, in the data.
+- `geom_boxplot()` plus `geom_jitter()` draws outliers twice unless you hide the boxplot outliers.
+:::
+
+```{r}
+#| label: alpha-long
+#| eval: false
+# TODO: change eval to true (or delete that line) once you have filled in the gaps
+metrics <- c("observed_features", "shannon_entropy", "pielou_evenness", "faith_pd")
+
+alpha_long <- alpha |>
+  pivot_longer(cols = ___, names_to = ___, values_to = ___) |>
+  mutate(
+    site   = factor(site, levels = c("Cape Town", "Johannesburg", "Durban")),
+    metric = factor(metric, levels = metrics,
+                    labels = c("Observed features", "Shannon", "Pielou's evenness", "Faith's PD"))
+  )
+
+count(alpha_long, metric)   # how many rows per metric do you expect?
+```
+
+```{r}
+#| label: alpha-plot
+#| eval: false
+#| fig-width: 8
+#| fig-height: 5
+# TODO: facet by metric. Try it first without scales = "free_y": what happens?
+p_alpha <- ggplot(alpha_long, aes(x = site, y = value)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.6) +
+  facet_wrap(~ ___) +
+  labs(x = NULL, y = NULL) +
+  theme_bw()
+p_alpha
+
+dir.create(here("output"), showWarnings = FALSE)
+ggsave(here("output", "alpha_diversity_by_site.png"), p_alpha, width = 8, height = 5)
+```
+
+## 11. One test per metric (grouped testing)
+
+In long format, "run the same test for every metric" is a `group_by()` and a `summarise()`, not four copies of the same code. Because you now run several tests, correct for multiple testing.
+
+```{r}
+#| label: alpha-tests
+#| eval: false
+# TODO: one Kruskal-Wallis test (value ~ site) per metric, then a BH correction
+alpha_tests <- alpha_long |>
+  group_by(___) |>
+  summarise(
+    n         = n(),
+    statistic = kruskal.test(value ~ site)$statistic,
+    p_value   = kruskal.test(value ~ site)$p.value,
+    .groups   = "drop"
+  ) |>
+  mutate(p_adj = p.adjust(p_value, method = ___))
+
+alpha_tests
+```
+
+Every covariate you want in a model must be present for every sample. How many samples would an analysis adjusted for age, sex and BMI lose?
+
+```{r}
+#| label: missing-covariates
+alpha |>
+  summarise(across(c(host_age, host_sex, host_body_mass_index), ~ sum(is.na(.x)))) |>
+  pivot_longer(everything(), names_to = "covariate", values_to = "samples_lost")
+```
+
+## 12. Beta diversity: link the ordination to the metadata
+
+The ordination (PCoA of Bray-Curtis distances) comes as coordinates per library, plus the proportion of variation each axis explains. To colour it by anything biological, it needs the metadata.
+
+```{r}
+#| label: pcoa-read
+pcoa <- read_tsv(here("data", "raw", "pcoa_braycurtis.tsv"), show_col_types = FALSE) |>
+  rename(Library_ID = `sample-id`) |>
+  left_join(select(seq_runs, Library_ID, samp_name, sample_type), by = "Library_ID") |>
+  left_join(harmonised, by = "samp_name") |>
+  mutate(group = if_else(sample_type == "control", "Control", site))
+
+var_expl <- read_tsv(here("data", "raw", "pcoa_braycurtis_variance.tsv"), show_col_types = FALSE)
+axis_label <- function(ax) {
+  paste0(ax, " (", round(100 * var_expl$proportion_explained[var_expl$axis == ax], 1), "%)")
+}
+```
+
+::: {.callout-note}
+## Things to look for
+- Where do the controls sit? Keep them in QC plots like this one, and remove them before any biological comparison.
+- One Cape Town sample sits away from the other Cape Town samples. What does its `notes` column say? Without that free-text note you would not know why.
+- Tests on distances (for example PERMANOVA with `vegan::adonis2()`) need the metadata rows in **exactly** the same order as the samples in the distance matrix. Join and reorder by sample name; never rely on two files happening to be sorted the same way.
+:::
+
+```{r}
+#| label: pcoa-plot
+#| eval: false
+#| fig-width: 7
+#| fig-height: 5
+# TODO: colour the points by group and label the axes with axis_label()
+p_beta <- ggplot(pcoa, aes(x = Axis.1, y = Axis.2, colour = ___, shape = sample_type)) +
+  geom_point(size = 2.5) +
+  labs(x = ___, y = ___, colour = NULL, shape = NULL) +
+  coord_equal() +
+  theme_bw()
+p_beta
+```
+
+## 13. Methods (writing exercise)
 
 Inline code fills in the versions automatically, so this text is always true for the run that produced it.
 
-> Sample metadata from three sites were harmonised in R (`r R.version.string`) using readr (v`r packageVersion("readr")`), dplyr (v`r packageVersion("dplyr")`), stringr (v`r packageVersion("stringr")`), lubridate (v`r packageVersion("lubridate")`) and janitor (v`r packageVersion("janitor")`). Variable names and formats followed the MIxS standard (human-associated fields). [TODO: describe how missing values, the impossible age and units were handled.] In total, `r nrow(harmonised)` samples from `r n_distinct(harmonised$site)` sites were included.
+> Sample metadata from three sites were harmonised in R (`r R.version.string`) using readr (v`r packageVersion("readr")`), dplyr (v`r packageVersion("dplyr")`), stringr (v`r packageVersion("stringr")`), lubridate (v`r packageVersion("lubridate")`) and janitor (v`r packageVersion("janitor")`). Variable names and formats followed the MIxS standard (human-associated fields). [TODO: describe how missing values, the impossible age and units were handled.] In total, `r nrow(harmonised)` samples from `r n_distinct(harmonised$site)` sites were included. [TODO: one or two sentences on how alpha diversity was compared between sites, how many tests were run and how you corrected for them, and what happened to the controls.]
 
 **Data availability.** [TODO: e.g. Raw sequence data are available in the European Nucleotide Archive under accession PRJEB00000. Participant metadata are available on request, subject to ethics approval, because of consent restrictions.]
 

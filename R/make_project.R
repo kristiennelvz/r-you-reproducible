@@ -1,7 +1,7 @@
 # Catch-up script: builds the workshop project structure in one go.
 #
-# In the workshop we build this structure step by step (see README.md,
-# "Session 2"). If you fall behind or something goes wrong, run:
+# In the workshop we build this structure step by step (Part I,
+# "Setting up a reproducible project"). If you fall behind or something goes wrong, run:
 #
 #   source("R/make_project.R")
 #

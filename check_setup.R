@@ -10,7 +10,7 @@
 # "ALL CHECKS PASSED", you are ready for the workshop.
 
 packages <- c("here", "readr", "dplyr", "tidyr", "stringr", "lubridate",
-              "janitor", "knitr", "rmarkdown")
+              "janitor", "ggplot2", "knitr", "rmarkdown")
 min_r <- "4.3.0"
 
 ok <- TRUE
@@ -113,5 +113,5 @@ if (ok) {
   cat("ALL CHECKS PASSED. You are ready for the workshop!\n\n")
 } else {
   cat("SOME CHECKS FAILED. Fix the items above, or use Posit Cloud (see SETUP.md).\n")
-  cat("If you are stuck, email ami-info@sun.ac.za with a screenshot of this output.\n\n")
+  cat("If you are stuck, email knvz@sun.ac.za with a screenshot of this output.\n\n")
 }
